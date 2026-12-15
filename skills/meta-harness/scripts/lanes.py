@@ -148,16 +148,60 @@ def _git_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in REPO_ENV}
 
 
-def git(repo, *args: str, text: bool = True, check: bool = True):
+def _run_git(prefix: list, args, text: bool, check: bool, cwd=None):
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo), *args], capture_output=True, env=_git_env()
-        )
+        proc = subprocess.run([*prefix, *args], capture_output=True, env=_git_env(), cwd=cwd)
     except FileNotFoundError:
         raise LaneError("git is not installed or not on PATH")
     if check and proc.returncode != 0:
         raise LaneError(f"git {' '.join(args)} failed: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout.decode(errors="replace").strip() if text else proc.stdout
+
+
+def git(repo, *args: str, text: bool = True, check: bool = True):
+    """Run git in the repository the ledger names. Only for the trusted repository."""
+    return _run_git(["git", "-C", str(repo)], args, text, check)
+
+
+def worktree_admin(repo: Path, wt: Path) -> Path:
+    """The repository's own admin directory for a lane worktree.
+
+    A lane can write its worktree, including the `.git` link file in it. Git run inside a directory
+    whose `.git` the lane controls executes what that gitdir's config names (fsmonitor, hooks). So
+    audit reads the worktree through the admin directory found in the trusted repository, and only
+    when the link in the worktree is a plain file that points back at it.
+    """
+    dotgit = wt / ".git"
+    if dotgit.is_symlink() or not dotgit.is_file():
+        raise LaneError(f"{dotgit} is not a plain file: the lane replaced its worktree link, so git is not run there")
+    common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    admin_root = common / "worktrees"
+    me = dotgit.resolve()
+    found = None
+    if admin_root.is_dir():
+        for cand in sorted(admin_root.iterdir()):
+            try:
+                if Path((cand / "gitdir").read_text().strip()).resolve() == me:
+                    found = cand
+                    break
+            except OSError:
+                continue
+    if found is None:
+        raise LaneError(f"{wt} is not a linked worktree of {repo}")
+    pointer = dotgit.read_text().strip()
+    if not pointer.startswith("gitdir:") or Path(pointer[len("gitdir:"):].strip()).resolve() != found.resolve():
+        raise LaneError(f"the .git link in {wt} does not point at {found}: refusing to run git there")
+    return found
+
+
+def lane_git(repo: Path, wt: Path, *args: str, text: bool = True):
+    """Run a read-only git command on a lane worktree through its trusted admin directory."""
+    admin = worktree_admin(repo, wt)
+    prefix = [
+        "git", "--git-dir", str(admin), "--work-tree", str(wt),
+        "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+    ]
+    return _run_git(prefix, args, text, True, cwd=str(wt))
 
 
 def _split_z(raw: str) -> list:
@@ -382,20 +426,31 @@ def cmd_start(args, path: Path) -> int:
     return 0
 
 
-def _changes(wt: Path, base: str):
-    """(merge_base, changed paths, untracked paths) of a lane worktree against the ledger base."""
-    mb = git(wt, "merge-base", "HEAD", base)
-    changed = _split_z(git(wt, "diff", "--name-only", "--no-renames", "-z", mb, text=True))
-    untracked = _split_z(git(wt, "ls-files", "--others", "--exclude-standard", "-z", text=True))
-    return mb, changed, untracked
+def _merge_base(repo: Path, wt: Path, base: str) -> str:
+    return lane_git(repo, wt, "merge-base", "HEAD", base)
 
 
-def fingerprint(wt: Path, mb: str, untracked: list) -> str:
+def _changes(repo: Path, wt: Path, mb: str):
+    """(tracked paths, untracked paths) a lane changed since the merge base.
+
+    Tracked paths are the union of what the commits changed, what each single commit touched (so a
+    stray file that a later commit or the working tree undoes still shows), and what is staged or
+    modified now. The commits are what gets integrated, so they count even when the tree looks clean.
+    """
+    flags = ("--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z")
+    committed = _split_z(lane_git(repo, wt, "diff", *flags, mb, "HEAD"))
+    dirty = _split_z(lane_git(repo, wt, "diff", *flags, "HEAD"))
+    per_commit = _split_z(lane_git(repo, wt, "log", "--no-renames", "--name-only", "-z", "--format=", f"{mb}..HEAD"))
+    untracked = _split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))
+    return sorted(set(committed) | set(dirty) | set(per_commit)), untracked
+
+
+def fingerprint(repo: Path, wt: Path, mb: str) -> str:
     h = hashlib.sha256()
-    h.update(git(wt, "rev-parse", "HEAD").encode())
+    h.update(lane_git(repo, wt, "rev-parse", "HEAD").encode())
     h.update(b"\0")
-    h.update(git(wt, "diff", "--binary", "--no-renames", mb, text=False))
-    for rel in sorted(untracked):
+    h.update(lane_git(repo, wt, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", mb, text=False))
+    for rel in sorted(_split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))):
         h.update(b"\0" + rel.encode() + b"\0")
         full = wt / rel
         if full.is_symlink():
@@ -409,9 +464,11 @@ def cmd_audit(args, path: Path) -> int:
     data = _load(path)
     lane = lane_of(data, args.lane)
     wt = _worktree_of(lane, args.lane)
-    base = data["base"]
-    mb, changed, untracked = _changes(wt, base)
-    files = sorted(set(changed) | set(untracked))
+    repo, base = Path(data["repo"]), data["base"]
+    mb = _merge_base(repo, wt, base)
+    fp_before = fingerprint(repo, wt, mb)
+    tracked, untracked = _changes(repo, wt, mb)
+    files = sorted(set(tracked) | set(untracked))
     violations = []
     if not files:
         violations.append("no changes found in the lane worktree; an empty lane is not a result")
@@ -422,19 +479,21 @@ def cmd_audit(args, path: Path) -> int:
             violations.append(f"outside owned paths: {f}")
     patterns = [re.compile(p, re.IGNORECASE) for p in data["forbid_message"]]
     if patterns:
-        log = git(wt, "log", "--format=%H%x1f%B%x00", f"{mb}..HEAD", text=True)
+        log = lane_git(repo, wt, "log", "--format=%H%x1f%B%x00", f"{mb}..HEAD")
         for entry in (e for e in log.split("\0") if e.strip()):
             sha, _, body = entry.strip().partition("\x1f")
             for pat in patterns:
                 if pat.search(body):
                     violations.append(f"commit {sha[:10]} message matches forbidden pattern {pat.pattern!r}")
     stale = mb != base
-    fp = fingerprint(wt, mb, untracked)
+    fp_after = fingerprint(repo, wt, mb)
+    if fp_after != fp_before:
+        violations.append("the worktree changed while it was audited; stop the lane and audit again")
 
     def apply(d):
         d["lanes"][args.lane]["audit"] = {
             "ok": not violations,
-            "fingerprint": fp,
+            "fingerprint": fp_after,
             "files": files,
             "stale_base": stale,
             "violations": violations,
@@ -479,8 +538,8 @@ def _transition(data: dict, lane_id: str, new: str) -> None:
         if not audit or not audit.get("ok"):
             raise LaneError(f"lane {lane_id!r} has no passing audit; run `lanes.py audit {lane_id}` first")
         wt = _worktree_of(lane, lane_id)
-        mb, _, untracked = _changes(wt, data["base"])
-        if fingerprint(wt, mb, untracked) != audit["fingerprint"]:
+        repo = Path(data["repo"])
+        if fingerprint(repo, wt, _merge_base(repo, wt, data["base"])) != audit["fingerprint"]:
             raise LaneError(f"lane {lane_id!r} changed since its audit; audit it again before integrating")
     lane["state"] = new
 

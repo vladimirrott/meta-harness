@@ -53,7 +53,7 @@ PARTITION, BRIEF, LAUNCH, TEND, INTEGRATE, PROVE, CLOSE.
 ### 5. Integrate (one lane at a time)
 
 - Commit what the lane left uncommitted onto its lane branch, under the user's identity and the repository's message style. Do this before the audit: any later change to the worktree invalidates the audit.
-- `lanes.py audit <lane>` must pass: diff inside owned paths, nothing protected, no forbidden commit text.
+- `lanes.py audit <lane>` must pass: every committed, staged, modified and untracked path inside owned paths, nothing protected, no forbidden commit text. Audit a stopped lane: the audit fails when the tree changes while it runs.
 - Apply the lane's commits to the integration branch. Regenerate the shared files the change implies.
 - Re-run the lane's proof on the merged tree, not in its worktree.
 - Attack the lane's own claim: mutate the boundary it says it enforces at least twice, expect red, restore from a pristine copy and compare hashes. A guard that never failed has not been shown to work.

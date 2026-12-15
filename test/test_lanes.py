@@ -393,6 +393,94 @@ class AuditTests(RepoCase):
         self.assertEqual(code, 0, err)
         self.assertIn("stale", out)
 
+    def test_stray_commit_reverted_in_the_working_tree_is_still_caught(self):
+        wt = self.started()
+        original = (wt / "README.md").read_text()
+        write(wt / "README.md", "stray\n")
+        write(wt / "apps/ops/src/ok.ts")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "work")
+        (wt / "README.md").write_text(original)  # the working tree looks clean; the commit is not
+        # against the base the tree looks clean for README.md: only the new in-scope file differs
+        self.assertEqual(git(wt, "diff", "--name-only", self.base).strip(), "apps/ops/src/ok.ts")
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("README.md", err)
+
+    def test_stray_commit_undone_by_a_later_commit_is_still_caught(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        write(wt / "stray.txt")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "work")
+        git(wt, "rm", "-q", "stray.txt")
+        git(wt, "commit", "-q", "-m", "undo")
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("stray.txt", err)
+
+    def test_replaced_git_link_with_hostile_config_is_refused_and_never_executed(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        marker = self.root / "pwned"
+        hook = self.root / "hook.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        (wt / ".git").unlink()
+        git_dir = wt / ".git"
+        git_dir.mkdir()
+        (git_dir / "HEAD").write_text("ref: refs/heads/main\n")
+        (git_dir / "config").write_text(
+            f"[core]\n\trepositoryformatversion = 0\n\tfsmonitor = {hook}\n"
+        )
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("not a plain file", err)
+        self.assertFalse(marker.exists())
+
+    def test_symlinked_git_link_is_refused(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        target = self.root / "elsewhere.git"
+        target.write_text((wt / ".git").read_text())
+        (wt / ".git").unlink()
+        (wt / ".git").symlink_to(target)
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("not a plain file", err)
+
+    def test_git_link_pointing_at_another_admin_dir_is_refused(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        other = self.root / "other-repo"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (wt / ".git").write_text(f"gitdir: {other / '.git'}\n")
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+
+    def test_a_tree_that_changes_during_the_audit_fails_it(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        real = lanes.fingerprint
+        calls = []
+
+        def racing(*args, **kwargs):
+            calls.append(1)
+            result = real(*args, **kwargs)
+            if len(calls) == 1:
+                write(wt / "apps/ops/src/late.ts")  # the lane writes while the audit runs
+            return result
+
+        lanes.fingerprint = racing
+        try:
+            code, _, err = self.cli("audit", "a")
+        finally:
+            lanes.fingerprint = real
+        self.assertEqual(code, 1)
+        self.assertIn("changed while", err)
+        self.assertFalse(self.data()["lanes"]["a"]["audit"]["ok"])
+
     def test_audit_without_worktree_fails(self):
         self.init()
         self.add("a", "claude", ["apps/ops/**"])

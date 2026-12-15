@@ -18,7 +18,7 @@ meta-harness is a skill for Claude Code, Codex CLI and any host that reads `SKIL
 - **`check`** fails when two lanes can write the same path or claim the same resource, or when a lane owns a protected file such as a lockfile.
 - **`start`** creates one worktree and branch per lane from a single pinned base commit.
 - **`run-codex`** runs a Codex lane in the foreground with `--sandbox workspace-write`, its own temp directory and a timeout, then marks the lane `reported` or `failed`. A run that exits 0 with an empty final message counts as failed.
-- **`audit`** compares a lane's diff (committed, staged, unstaged and untracked) with its owned paths, the protected list and your forbidden commit-message patterns.
+- **`audit`** compares everything a lane changed (each commit, the staged and unstaged tree, untracked files) with its owned paths, the protected list and your forbidden commit-message patterns. A stray file that a later commit or the working tree undoes still counts. The audit reads the worktree through the repository's own admin directory, so a lane that rewrites its `.git` link cannot make the audit run its config.
 - **`set --state integrated`** refuses unless the lane's current tree passed an audit. A change after the audit invalidates it.
 - **Caps** limit how many lanes of one engine run at once.
 

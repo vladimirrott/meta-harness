@@ -204,6 +204,12 @@ def lane_git(repo: Path, wt: Path, *args: str, text: bool = True):
     return _run_git(prefix, args, text, True, cwd=str(wt))
 
 
+# A lane controls the config of any repository it nests in its worktree. A dirty-submodule check runs
+# git inside it, and that git runs the clean filters the submodule's config names. `dirty` keeps the
+# recorded submodule commit in the diff and never opens the submodule's work tree.
+SUBMODULES = "--ignore-submodules=dirty"
+
+
 def _split_z(raw: str) -> list:
     return [p for p in raw.split("\0") if p]
 
@@ -437,10 +443,11 @@ def _changes(repo: Path, wt: Path, mb: str):
     stray file that a later commit or the working tree undoes still shows), and what is staged or
     modified now. The commits are what gets integrated, so they count even when the tree looks clean.
     """
-    flags = ("--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z")
+    flags = ("--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", SUBMODULES, "-z")
     committed = _split_z(lane_git(repo, wt, "diff", *flags, mb, "HEAD"))
     dirty = _split_z(lane_git(repo, wt, "diff", *flags, "HEAD"))
-    per_commit = _split_z(lane_git(repo, wt, "log", "--no-renames", "--name-only", "-z", "--format=", f"{mb}..HEAD"))
+    # -m: a merge commit lists what it changed against each parent, so an evil merge cannot hide a path
+    per_commit = _split_z(lane_git(repo, wt, "log", "-m", "--no-renames", "--name-only", "-z", "--format=", f"{mb}..HEAD"))
     untracked = _split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))
     return sorted(set(committed) | set(dirty) | set(per_commit)), untracked
 
@@ -449,7 +456,7 @@ def fingerprint(repo: Path, wt: Path, mb: str) -> str:
     h = hashlib.sha256()
     h.update(lane_git(repo, wt, "rev-parse", "HEAD").encode())
     h.update(b"\0")
-    h.update(lane_git(repo, wt, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", mb, text=False))
+    h.update(lane_git(repo, wt, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", SUBMODULES, mb, text=False))
     for rel in sorted(_split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))):
         h.update(b"\0" + rel.encode() + b"\0")
         full = wt / rel
@@ -460,10 +467,24 @@ def fingerprint(repo: Path, wt: Path, mb: str) -> str:
     return h.hexdigest()
 
 
+def _pid_alive(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:  # kill(0) signals our own process group and always succeeds
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def cmd_audit(args, path: Path) -> int:
     data = _load(path)
     lane = lane_of(data, args.lane)
     wt = _worktree_of(lane, args.lane)
+    if _pid_alive(lane.get("pid")):
+        raise LaneError(f"lane {args.lane!r} is still running (pid {lane['pid']}): stop it, then audit")
     repo, base = Path(data["repo"]), data["base"]
     mb = _merge_base(repo, wt, base)
     fp_before = fingerprint(repo, wt, mb)

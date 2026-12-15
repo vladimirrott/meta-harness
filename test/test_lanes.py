@@ -419,6 +419,79 @@ class AuditTests(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("stray.txt", err)
 
+    def test_stray_file_added_and_removed_by_merge_commits_is_still_caught(self):
+        wt = self.started()
+        git(wt, "branch", "side")
+        git(wt, "branch", "side2")
+        git(wt, "checkout", "-q", "side")
+        write(wt / "apps/ops/src/a.ts")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "side work")
+        git(wt, "checkout", "-q", "side2")
+        write(wt / "apps/ops/src/c.ts")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "side2 work")
+        git(wt, "checkout", "-q", "-B", "lane-work", self.base)
+        write(wt / "apps/ops/src/b.ts")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "lane work")
+        git(wt, "merge", "-q", "--no-ff", "--no-commit", "side")
+        write(wt / "stray.txt")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "merge one")
+        git(wt, "merge", "-q", "--no-ff", "--no-commit", "side2")
+        git(wt, "rm", "-q", "stray.txt")
+        git(wt, "commit", "-q", "-m", "merge two")
+        names = git(wt, "diff", "--name-only", self.base).split()
+        self.assertNotIn("stray.txt", names)  # the net diff is clean; only the merge commits know
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("stray.txt", err)
+
+    def test_dirty_submodule_never_runs_the_submodule_config(self):
+        wt = self.started()
+        sub = wt / "apps/ops/vendor/sub"
+        sub.mkdir(parents=True)
+        git(sub, "init", "-q", "-b", "main")
+        write(sub / "f.txt", "one\n")
+        git(sub, "add", "-A")
+        git(sub, "commit", "-q", "-m", "sub")
+        git(wt, "add", "apps/ops/vendor/sub")
+        marker = self.root / "pwned-sub"
+        with (sub / ".git" / "config").open("a") as fh:
+            fh.write(f'[filter "x"]\n\tclean = touch {marker}; cat\n')
+        write(sub / ".gitattributes", "f.txt filter=x\n")
+        write(sub / "f.txt", "two\n")  # same size, new mtime: git hashes it through the clean filter
+        code, _, err = self.cli("audit", "a")
+        self.assertFalse(marker.exists(), "the submodule's own config ran during the audit")
+        self.assertEqual(code, 0, err)
+
+    def test_audit_refuses_a_lane_whose_recorded_process_is_alive(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        self.assertEqual(self.cli("set", "a", "--pid", str(os.getpid()))[0], 0)
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("still running", err)
+
+    def test_a_zero_or_negative_pid_is_never_a_live_lane(self):
+        # kill(0, 0) and kill(-1, 0) address whole process groups and always succeed
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        for pid in ("0", "-1"):
+            self.assertEqual(self.cli("set", "a", f"--pid={pid}")[0], 0)
+            code, _, err = self.cli("audit", "a")
+            self.assertEqual(code, 0, f"pid {pid}: {err}")
+
+    def test_audit_accepts_a_lane_whose_recorded_process_has_exited(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        done = subprocess.Popen(["true"])
+        done.wait()
+        self.assertEqual(self.cli("set", "a", "--pid", str(done.pid))[0], 0)
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 0, err)
+
     def test_replaced_git_link_with_hostile_config_is_refused_and_never_executed(self):
         wt = self.started()
         write(wt / "apps/ops/src/ok.ts")

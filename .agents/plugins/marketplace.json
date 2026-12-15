@@ -1,0 +1,19 @@
+{
+  "name": "meta-harness",
+  "interface": {
+    "displayName": "meta-harness"
+  },
+  "plugins": [
+    {
+      "name": "meta-harness",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

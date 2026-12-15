@@ -1,0 +1,28 @@
+{
+  "name": "meta-harness",
+  "version": "0.1.0",
+  "description": "Run Codex runs and Claude Code subagents in parallel from one main thread, with a lane ledger, overlap check, path audit and a forced-sandbox Codex launcher.",
+  "author": {
+    "name": "Vladimir Rotariu",
+    "url": "https://github.com/vladimirrott"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/vladimirrott/meta-harness",
+  "repository": "https://github.com/vladimirrott/meta-harness",
+  "keywords": ["codex-skills", "claude-skills", "subagents", "parallel", "worktrees"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "meta-harness",
+    "shortDescription": "Parallel Claude and Codex lanes with one integrator.",
+    "longDescription": "A skill that turns the main session into the integrator of several coding agents. A standard-library script keeps the lane ledger, rejects overlapping lanes, audits each lane's diff against its owned paths and runs Codex lanes in a forced workspace-write sandbox.",
+    "developerName": "Vladimir Rotariu",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://github.com/vladimirrott/meta-harness",
+    "defaultPrompt": [
+      "Split this task into lanes and run Claude and Codex on them.",
+      "Check that my planned lanes do not overlap.",
+      "Audit the worker lane before I integrate it."
+    ]
+  }
+}

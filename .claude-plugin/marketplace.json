@@ -1,0 +1,17 @@
+{
+  "name": "meta-harness",
+  "owner": {
+    "name": "Vladimir Rotariu"
+  },
+  "metadata": {
+    "description": "meta-harness: parallel Claude Code and Codex lanes with one integrator"
+  },
+  "plugins": [
+    {
+      "name": "meta-harness",
+      "source": "./",
+      "description": "Run Claude Code subagents and Codex runs in parallel without collisions",
+      "version": "0.1.0"
+    }
+  ]
+}

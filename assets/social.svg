@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="meta-harness">
+  <rect width="1280" height="640" fill="#0d1117"/>
+  <rect x="24" y="24" width="1232" height="592" rx="28" fill="none" stroke="#30363d" stroke-width="2"/>
+  <g transform="translate(110 228) scale(1.17)">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="14">
+    <path d="M40 64 H92 C142 64 142 128 192 128" stroke="#f0a35e"/>
+    <path d="M40 192 H92 C142 192 142 128 192 128" stroke="#e6edf3" stroke-opacity="0.78"/>
+    <path d="M40 128 H196" stroke="#4fd1b5"/>
+    <path d="M176 128 H198" stroke="#e6edf3"/>
+  </g>
+  <circle cx="40" cy="64" r="8" fill="#f0a35e"/>
+  <circle cx="40" cy="128" r="8" fill="#4fd1b5"/>
+  <circle cx="40" cy="192" r="8" fill="#e6edf3" fill-opacity="0.78"/>
+  <circle cx="216" cy="128" r="22" fill="#e6edf3"/>
+  <path d="M205 128.5 l8 8 l14 -16" fill="none" stroke="#0d1117" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+  <text x="470" y="318" font-family="ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="84" font-weight="bold" fill="#e6edf3">meta-harness</text>
+  <text x="474" y="378" font-family="ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="30" fill="#8b949e">run Claude Code subagents and Codex</text>
+  <text x="474" y="418" font-family="ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="30" fill="#8b949e">side by side without collisions.</text>
+  <text x="474" y="498" font-family="ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="24" fill="#f0a35e">lanes · ledger · audit · integrate</text>
+</svg>

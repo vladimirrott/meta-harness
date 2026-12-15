@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">meta-harness: three lanes merge into one verified trunk</title>
+<g transform="translate(0 0) scale(1.0)">
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="#0d1117" stroke="#30363d" stroke-width="2"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="14">
+    <path d="M40 64 H92 C142 64 142 128 192 128" stroke="#f0a35e"/>
+    <path d="M40 192 H92 C142 192 142 128 192 128" stroke="#e6edf3" stroke-opacity="0.78"/>
+    <path d="M40 128 H196" stroke="#4fd1b5"/>
+    <path d="M176 128 H198" stroke="#e6edf3"/>
+  </g>
+  <circle cx="40" cy="64" r="8" fill="#f0a35e"/>
+  <circle cx="40" cy="128" r="8" fill="#4fd1b5"/>
+  <circle cx="40" cy="192" r="8" fill="#e6edf3" fill-opacity="0.78"/>
+  <circle cx="216" cy="128" r="22" fill="#e6edf3"/>
+  <path d="M205 128.5 l8 8 l14 -16" fill="none" stroke="#0d1117" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

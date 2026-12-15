@@ -1,0 +1,13 @@
+{
+  "name": "meta-harness",
+  "version": "0.1.0",
+  "description": "Run Claude Code subagents and Codex CLI runs in parallel from one main thread. A lane ledger, overlap check, path audit and a forced-sandbox Codex launcher keep lanes from colliding.",
+  "author": {
+    "name": "Vladimir Rotariu",
+    "url": "https://github.com/vladimirrott"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/vladimirrott/meta-harness",
+  "repository": "https://github.com/vladimirrott/meta-harness",
+  "keywords": ["subagents", "codex", "parallel", "worktrees", "orchestration", "skill"]
+}

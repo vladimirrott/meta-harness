@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 514" width="880" height="514" role="img" aria-label="A terminal session: two lanes are planned and checked, a Codex lane reports, its audit fails on a protected file, the integration is refused, then the audit passes and the lane is integrated.">
+  <style>
+    text{font-family:ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace;font-size:14.5px}
+    .ln{opacity:0}@keyframes s0{0%,3.95%{opacity:0}4.35%,96%{opacity:1}99%,100%{opacity:0}}.r0{animation:s0 15.2s linear infinite}@keyframes s1{0%,9.21%{opacity:0}9.61%,96%{opacity:1}99%,100%{opacity:0}}.r1{animation:s1 15.2s linear infinite}@keyframes s2{0%,14.47%{opacity:0}14.87%,96%{opacity:1}99%,100%{opacity:0}}.r2{animation:s2 15.2s linear infinite}@keyframes s3{0%,19.74%{opacity:0}20.14%,96%{opacity:1}99%,100%{opacity:0}}.r3{animation:s3 15.2s linear infinite}@keyframes s4{0%,25.00%{opacity:0}25.40%,96%{opacity:1}99%,100%{opacity:0}}.r4{animation:s4 15.2s linear infinite}@keyframes s5{0%,30.26%{opacity:0}30.66%,96%{opacity:1}99%,100%{opacity:0}}.r5{animation:s5 15.2s linear infinite}@keyframes s6{0%,35.53%{opacity:0}35.93%,96%{opacity:1}99%,100%{opacity:0}}.r6{animation:s6 15.2s linear infinite}@keyframes s7{0%,40.79%{opacity:0}41.19%,96%{opacity:1}99%,100%{opacity:0}}.r7{animation:s7 15.2s linear infinite}@keyframes s8{0%,46.05%{opacity:0}46.45%,96%{opacity:1}99%,100%{opacity:0}}.r8{animation:s8 15.2s linear infinite}@keyframes s9{0%,51.32%{opacity:0}51.72%,96%{opacity:1}99%,100%{opacity:0}}.r9{animation:s9 15.2s linear infinite}@keyframes s10{0%,56.58%{opacity:0}56.98%,96%{opacity:1}99%,100%{opacity:0}}.r10{animation:s10 15.2s linear infinite}@keyframes s11{0%,61.84%{opacity:0}62.24%,96%{opacity:1}99%,100%{opacity:0}}.r11{animation:s11 15.2s linear infinite}@keyframes s12{0%,67.11%{opacity:0}67.51%,96%{opacity:1}99%,100%{opacity:0}}.r12{animation:s12 15.2s linear infinite}@keyframes s13{0%,72.37%{opacity:0}72.77%,96%{opacity:1}99%,100%{opacity:0}}.r13{animation:s13 15.2s linear infinite}@media (prefers-reduced-motion: reduce){.ln{animation:none;opacity:1}}
+  </style>
+  <rect x="8" y="8" width="864" height="498" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <circle cx="34" cy="34" r="6.5" fill="#ff5f56"/>
+  <circle cx="56" cy="34" r="6.5" fill="#ffbd2e"/>
+  <circle cx="78" cy="34" r="6.5" fill="#27c93f"/>
+  <text x="440.0" y="39" text-anchor="middle" fill="#8b949e" font-size="13">meta-harness</text>
+  <line x1="8" y1="56" x2="872" y2="56" stroke="#21262d"/>
+  <text x="30" y="82" fill="#8b949e" font-size="13">one main thread, many lanes. the audit decides, not the lane's report.</text>
+  <text class="ln r0" x="30" y="116" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py add api --engine claude --own 'src/api/**'</text>
+  <text class="ln r1" x="30" y="140" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py add worker --engine codex --own 'src/worker/**'</text>
+  <text class="ln r2" x="30" y="164" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py check</text>
+  <text class="ln r3" x="30" y="188" xml:space="preserve" fill="#3fb950" font-weight="bold"><tspan fill="none">&#10095; </tspan>ok: 2 lanes, no overlapping paths, no shared claims</text>
+  <text class="ln r4" x="30" y="212" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py run-codex worker --brief worker.md</text>
+  <text class="ln r5" x="30" y="236" xml:space="preserve" fill="#8b949e"><tspan fill="none">&#10095; </tspan>lane worker: reported</text>
+  <text class="ln r6" x="30" y="260" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py audit worker</text>
+  <text class="ln r7" x="30" y="284" xml:space="preserve" fill="#f85149" font-weight="bold"><tspan fill="none">&#10095; </tspan>protected path touched: package-lock.json</text>
+  <text class="ln r8" x="30" y="308" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py set worker --state integrated</text>
+  <text class="ln r9" x="30" y="332" xml:space="preserve" fill="#f85149" font-weight="bold"><tspan fill="none">&#10095; </tspan>lanes: lane 'worker' has no passing audit; run `lanes.py audit worker` first</text>
+  <text class="ln r10" x="30" y="356" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py audit worker</text>
+  <text class="ln r11" x="30" y="380" xml:space="preserve" fill="#3fb950" font-weight="bold"><tspan fill="none">&#10095; </tspan>audit ok: 4 files</text>
+  <text class="ln r12" x="30" y="404" xml:space="preserve" fill="#c9d1d9"><tspan fill="#3fb950">&#10095; </tspan>lanes.py set worker --state integrated</text>
+  <text class="ln r13" x="30" y="428" xml:space="preserve" fill="#3fb950" font-weight="bold"><tspan fill="none">&#10095; </tspan>lane worker: integrated</text>
+  <line x1="30" y1="462" x2="850" y2="462" stroke="#21262d"/>
+  <text x="30" y="484" fill="#8b949e" font-size="12.5">claude subagents and codex runs share one ledger. lanes cannot overlap or stray.</text>
+</svg>

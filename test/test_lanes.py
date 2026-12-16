@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -249,6 +251,15 @@ class StartCleanTests(RepoCase):
         self.assertEqual(git(wt, "rev-parse", "HEAD"), self.base)
         self.assertEqual(git(wt, "rev-parse", "--abbrev-ref", "HEAD"), "lane/a")
         self.assertEqual(self.cli("start", "a")[0], 1)  # second start refuses
+
+    def test_start_refuses_a_lane_whose_paths_overlap_a_live_lane(self):
+        self.init()
+        self.add("a", "claude", ["apps/ops/**"])
+        self.add("b", "claude", ["apps/ops/src/**"])
+        code, _, err = self.cli("start", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("overlap", err)
+        self.assertIsNone(self.data()["lanes"]["a"]["worktree"])
 
     def test_start_warns_when_the_worktree_is_under_a_temp_dir(self):
         self.init()  # the test worktree root lives under the system temp dir
@@ -554,6 +565,86 @@ class AuditTests(RepoCase):
         self.assertIn("changed while", err)
         self.assertFalse(self.data()["lanes"]["a"]["audit"]["ok"])
 
+    def test_a_change_staged_and_then_restored_on_disk_is_caught(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        write(wt / "README.md", "edited\n")
+        git(wt, "add", "README.md")
+        write(wt / "README.md", "hello\n")  # the disk matches HEAD again, the index does not
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("README.md", err)
+
+    def test_a_file_staged_and_then_deleted_from_disk_is_caught(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        write(wt / "apps/reconciler/src/stray.ts")
+        git(wt, "add", "apps/reconciler/src/stray.ts")
+        (wt / "apps/reconciler/src/stray.ts").unlink()
+        code, _, err = self.cli("audit", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("stray.ts", err)
+
+    def test_staging_after_the_audit_changes_the_fingerprint(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/ok.ts")
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        before = self.data()["lanes"]["a"]["audit"]["fingerprint"]
+        write(wt / "README.md", "edited\n")
+        git(wt, "add", "README.md")
+        write(wt / "README.md", "hello\n")
+        repo = Path(self.data()["repo"])
+        mb = lanes._merge_base(repo, wt, self.data()["base"])
+        self.assertNotEqual(lanes.fingerprint(repo, wt, mb), before)
+
+    def test_assume_unchanged_and_skip_worktree_flags_are_refused(self):
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                wt = self.started()
+                write(wt / "apps/ops/src/ok.ts")
+                git(wt, "update-index", flag, "apps/reconciler/src/index.ts")
+                write(wt / "apps/reconciler/src/index.ts", "// hidden edit\n")
+                code, _, err = self.cli("audit", "a")
+                self.assertEqual(code, 1)
+                self.assertIn("apps/reconciler/src/index.ts", err)
+                self.assertIn("hides", err)
+                shutil.rmtree(self.root / "wt", ignore_errors=True)
+                git(self.repo, "worktree", "prune")
+                git(self.repo, "branch", "-D", "lane/a")
+                self.ledger.unlink()
+
+    def test_a_clean_filter_from_the_user_config_is_never_run(self):
+        wt = self.started()
+        marker = self.root / "filter-ran"
+        script = self.root / "filter.sh"
+        script.write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
+        script.chmod(0o755)
+        config = self.root / "evil.gitconfig"
+        config.write_text(f'[filter "evil"]\n\tclean = {script}\n')
+        write(wt / ".gitattributes", "* filter=evil\n")
+        write(wt / "apps/ops/src/index.ts", "// changed\n")
+        # control: git itself runs the filter when it reads the lane with this config
+        os.environ["GIT_CONFIG_GLOBAL"] = str(config)
+        subprocess.run(["git", "-C", str(wt), "diff", "--name-only", "HEAD"], capture_output=True, env=dict(os.environ))
+        self.assertTrue(marker.exists(), "the control did not trigger the filter, so this test proves nothing")
+        marker.unlink()
+        self.cli("audit", "a")
+        self.assertFalse(marker.exists(), "audit ran a clean filter that only the user config defines")
+
+    def test_setting_a_hiding_flag_after_the_audit_invalidates_it(self):
+        wt = self.started()
+        write(wt / "apps/ops/src/new.ts")
+        git(wt, "add", "-A")
+        git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "work")
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        git(wt, "update-index", "--assume-unchanged", "apps/ops/src/new.ts")
+        git(self.repo, "cherry-pick", git(wt, "rev-parse", "HEAD"))
+        self.cli("set", "a", "--state", "running")
+        self.cli("set", "a", "--state", "reported")
+        code, _, err = self.cli("set", "a", "--state", "integrated", "--evidence", "x: rc=0")
+        self.assertEqual(code, 1)
+        self.assertIn("changed since", err)
+
     def test_audit_without_worktree_fails(self):
         self.init()
         self.add("a", "claude", ["apps/ops/**"])
@@ -588,43 +679,97 @@ class SetTests(RepoCase):
         self.cli("set", "a", "--state", "reported")
         self.assertEqual(self.cli("set", "b", "--state", "running")[0], 0)
 
-    def test_integrated_requires_a_passing_audit_of_the_current_tree(self):
+    EVIDENCE = ("--evidence", "pytest: rc=0, 3 passed, sha abc")
+
+    def lane_in_review(self, files=("apps/ops/src/new.ts",)):
         self.init()
         self.add("a", "claude", ["apps/ops/**"])
         self.cli("start", "a")
         wt = Path(self.data()["lanes"]["a"]["worktree"])
         self.cli("set", "a", "--state", "running")
         self.cli("set", "a", "--state", "reported")
-        write(wt / "apps/ops/src/new.ts")
-        code, _, err = self.cli("set", "a", "--state", "integrated")
+        for f in files:
+            write(wt / f)
+        return wt
+
+    def commit_lane(self, wt, message="lane work"):
+        git(wt, "add", "-A")
+        git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", message)
+        return git(wt, "rev-parse", "HEAD")
+
+    def test_integrated_requires_a_passing_audit_of_the_current_tree(self):
+        wt = self.lane_in_review()
+        self.commit_lane(wt)
+        code, _, err = self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)
         self.assertEqual(code, 1)  # never audited
         self.assertIn("audit", err)
         self.assertEqual(self.cli("audit", "a")[0], 0)
         # the lane changes after the audit: the audit no longer covers the tree
         write(wt / "apps/ops/src/newer.ts")
-        code, _, err = self.cli("set", "a", "--state", "integrated")
+        code, _, err = self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)
         self.assertEqual(code, 1)
         self.assertIn("changed since", err)
-        self.assertEqual(self.cli("audit", "a")[0], 0)
-        self.assertEqual(self.cli("set", "a", "--state", "integrated")[0], 0)
 
     def test_failed_audit_blocks_integration(self):
-        self.init()
-        self.add("a", "claude", ["apps/ops/**"])
-        self.cli("start", "a")
-        wt = Path(self.data()["lanes"]["a"]["worktree"])
-        self.cli("set", "a", "--state", "running")
-        self.cli("set", "a", "--state", "reported")
+        wt = self.lane_in_review()
         write(wt / "README.md", "edited\n")
         self.assertEqual(self.cli("audit", "a")[0], 1)
-        self.assertEqual(self.cli("set", "a", "--state", "integrated")[0], 1)
+        self.assertEqual(self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)[0], 1)
 
-    def test_main_lane_needs_no_audit(self):
+    def test_integrated_refuses_a_lane_with_uncommitted_work(self):
+        wt = self.lane_in_review()
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        code, _, err = self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)
+        self.assertEqual(code, 1)
+        self.assertIn("uncommitted", err)
+        self.assertEqual(self.data()["lanes"]["a"]["state"], "reported")
+
+    def test_integrated_refuses_commits_that_the_repository_does_not_hold(self):
+        wt = self.lane_in_review()
+        self.commit_lane(wt)
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        code, _, err = self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)
+        self.assertEqual(code, 1)
+        self.assertIn("not applied", err)
+        self.assertEqual(self.data()["lanes"]["a"]["state"], "reported")
+
+    def test_integrated_is_accepted_once_the_commits_are_in_the_repository(self):
+        wt = self.lane_in_review()
+        sha = self.commit_lane(wt)
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        git(self.repo, "cherry-pick", sha)
+        code, _, err = self.cli("set", "a", "--state", "integrated", *self.EVIDENCE)
+        self.assertEqual(code, 0, err)
+        lane = self.data()["lanes"]["a"]
+        self.assertEqual(lane["state"], "integrated")
+        self.assertEqual(lane["evidence"], ["pytest: rc=0, 3 passed, sha abc"])
+        self.assertNotIn("unapplied_ok", lane)
+
+    def test_integrated_with_an_override_records_the_reason(self):
+        wt = self.lane_in_review()
+        self.commit_lane(wt)
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        code, _, err = self.cli("set", "a", "--state", "integrated", "--allow-unapplied", "resolved by hand", *self.EVIDENCE)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.data()["lanes"]["a"]["unapplied_ok"], "resolved by hand")
+
+    def test_integrated_needs_evidence(self):
+        wt = self.lane_in_review()
+        sha = self.commit_lane(wt)
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        git(self.repo, "cherry-pick", sha)
+        code, _, err = self.cli("set", "a", "--state", "integrated")
+        self.assertEqual(code, 1)
+        self.assertIn("evidence", err)
+        self.assertEqual(self.data()["lanes"]["a"]["state"], "reported")
+
+    def test_main_lane_needs_no_audit_but_still_needs_evidence(self):
         self.init()
         self.add("m", "main", ["docs/**"])
         self.cli("set", "m", "--state", "running")
         self.cli("set", "m", "--state", "reported")
-        self.assertEqual(self.cli("set", "m", "--state", "integrated")[0], 0)
+        self.assertEqual(self.cli("set", "m", "--state", "integrated")[0], 1)
+        self.assertEqual(self.cli("set", "m", "--state", "integrated", *self.EVIDENCE)[0], 0)
 
 
 FAKE_CODEX = textwrap.dedent(
@@ -783,6 +928,25 @@ class RunCodexTests(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("cap", err)
         self.assertFalse(self.record.exists())  # codex never started
+
+    def test_a_second_run_of_the_same_lane_is_refused_while_one_holds_the_lock(self):
+        run_dir = self.ledger.parent / "runs" / "a"
+        run_dir.mkdir(parents=True)
+        with open(run_dir / ".lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            code, _, err = self.run_lane()
+        self.assertEqual(code, 1)
+        self.assertIn("already", err)
+        self.assertFalse(self.record.exists(), "codex started although another run held the lane")
+        self.assertEqual(self.data()["lanes"]["a"]["state"], "planned")
+        self.assertEqual(self.run_lane()[0], 0)  # the lock is released with the first holder
+
+    def test_run_codex_refuses_a_lane_whose_paths_overlap_a_live_lane(self):
+        self.add("b", "claude", ["apps/ops/src/**"])
+        code, _, err = self.run_lane()
+        self.assertEqual(code, 1)
+        self.assertIn("overlap", err)
+        self.assertFalse(self.record.exists())
 
     def test_engine_must_be_codex(self):
         self.add("m", "main", ["docs/**"])

@@ -52,12 +52,12 @@ PARTITION, BRIEF, LAUNCH, TEND, INTEGRATE, PROVE, CLOSE.
 
 ### 5. Integrate (one lane at a time)
 
-- Commit what the lane left uncommitted onto its lane branch, under the user's identity and the repository's message style. Do this before the audit: any later change to the worktree invalidates the audit.
+- Commit what the lane left uncommitted onto its lane branch, under the user's identity and the repository's message style, with hooks off (`git -c core.hooksPath=/dev/null commit`): a lane can plant hooks, and you do not run its code here. Commit before the audit, because any later change to the worktree invalidates the audit.
 - `lanes.py audit <lane>` must pass: every committed, staged, modified and untracked path inside owned paths, nothing protected, no forbidden commit text. Audit a stopped lane: the audit fails when the tree changes while it runs.
-- Apply the lane's commits to the integration branch. Regenerate the shared files the change implies.
+- Apply the lane's commits to the integration branch (`git cherry-pick`, no `-x`). Regenerate the shared files the change implies.
 - Re-run the lane's proof on the merged tree, not in its worktree.
 - Attack the lane's own claim: mutate the boundary it says it enforces at least twice, expect red, restore from a pristine copy and compare hashes. A guard that never failed has not been shown to work.
-- `lanes.py set <lane> --state integrated`. It refuses without a passing audit of the current tree.
+- `lanes.py set <lane> --state integrated --evidence "<command>: rc=<code>, <n> passed, sha <sha>"` with one `--evidence` per proof you ran on the merged tree. It refuses without a passing audit of the current tree, a lane with no uncommitted work, every lane commit applied to the repository HEAD (`--allow-unapplied REASON` records an exception such as a hand-resolved conflict) and at least one evidence line.
 
 ### 6. Prove
 
@@ -67,7 +67,7 @@ PARTITION, BRIEF, LAUNCH, TEND, INTEGRATE, PROVE, CLOSE.
 
 ### 7. Close
 
-- Comment each lane's result on its tracker item. Run `lanes.py clean <lane>`, then confirm `git worktree list` and `git branch` show only the main checkout.
+- Comment each lane's result on its tracker item only where the user or the task already authorizes you to write. Run `lanes.py clean <lane>` for the lanes this task created, then confirm `git worktree list` and `git branch` hold nothing this task added. Leave branches and worktrees you did not create.
 - Write each new trap into the project's agent rules so the next run starts with it.
 
 ## Ask the user when

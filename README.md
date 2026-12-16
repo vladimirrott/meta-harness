@@ -16,10 +16,10 @@ meta-harness is a skill for Claude Code, Codex CLI and any host that reads `SKIL
 
 - **A ledger of lanes.** Each lane has an engine, owned path globs, claimed shared resources and a state.
 - **`check`** fails when two lanes can write the same path or claim the same resource, or when a lane owns a protected file such as a lockfile.
-- **`start`** creates one worktree and branch per lane from a single pinned base commit.
-- **`run-codex`** runs a Codex lane in the foreground with `--sandbox workspace-write`, its own temp directory and a timeout, then marks the lane `reported` or `failed`. A run that exits 0 with an empty final message counts as failed.
-- **`audit`** compares everything a lane changed (each commit, the staged and unstaged tree, untracked files) with its owned paths, the protected list and your forbidden commit-message patterns. A stray file that a later commit or the working tree undoes still counts. The audit reads the worktree through the repository's own admin directory, so a lane that rewrites its `.git` link cannot make the audit run its config.
-- **`set --state integrated`** refuses unless the lane's current tree passed an audit. A change after the audit invalidates it.
+- **`start`** creates one worktree and branch per lane from a single pinned base commit, and refuses a lane whose paths overlap another live lane.
+- **`run-codex`** runs a Codex lane (one run per lane at a time) in the foreground with `--sandbox workspace-write`, its own temp directory and a timeout, then marks the lane `reported` or `failed`. A run that exits 0 with an empty final message counts as failed.
+- **`audit`** compares everything a lane changed (each commit, the staged and unstaged tree, untracked files) with its owned paths, the protected list and your forbidden commit-message patterns. A stray file that a later commit or the working tree undoes still counts. The audit reads the worktree through the repository's own admin directory and without your user or system git config, so a lane that rewrites its `.git` link or names a filter in `.gitattributes` cannot make the audit run a command. It refuses `assume-unchanged` and `skip-worktree` flags, which hide edits from git. It does not look at files that git ignores: those never reach a commit, so they never reach the integration branch.
+- **`set --state integrated`** refuses unless the lane's current tree passed an audit (a change after the audit invalidates it), the lane has no uncommitted work, `git cherry` finds every lane commit applied to the repository's HEAD (`--allow-unapplied REASON` records an exception), and you passed `--evidence` with the command, exit code, selected test count and SHA of a proof you ran.
 - **Caps** limit how many lanes of one engine run at once.
 
 ## Why
@@ -63,7 +63,7 @@ $L check                                    # fails on overlap, shared claims, p
 $L start worker                             # worktree + branch from the pinned base
 $L run-codex worker --brief worker.md       # blocks until Codex exits; background it in your shell tool
 $L audit worker                             # diff vs owned paths, protected list, commit text
-$L set worker --state integrated            # refused without a passing audit of this exact tree
+$L set worker --state integrated --evidence 'pytest: rc=0, 42 passed, sha 1a2b3c4'   # needs a passing audit, committed and applied work
 $L clean worker                             # remove the worktree and branch
 ```
 
@@ -76,6 +76,7 @@ $L clean worker                             # remove the worktree and branch
 - The script does not start Claude subagents. Your host does that through its agent tool, and you record the lane with `lanes.py set`.
 - It does not merge or push. Integration stays with the main thread and your own authorization.
 - Overlap detection works on globs and leans toward reporting a collision when unsure. Narrow the globs when it flags a false positive.
+- The ledger is a process aid, not a security boundary. The checks catch mistakes and drift. A lane that runs as your user outside the Codex sandbox can still edit the ledger and the repository.
 - Windows is unsupported.
 
 ## Related
@@ -85,7 +86,7 @@ Orchestrators such as [Omnigent](https://github.com/omnigent-ai/omnigent), [Agen
 ## Development
 
 ```bash
-python3 -m unittest discover -s test     # 50+ tests, standard library only
+python3 -m unittest discover -s test     # 80+ tests, standard library only
 python3 scripts/validate_skill.py        # structure and prose checks on the skill
 python3 assets/build.py                  # regenerate the logo and demo
 git config core.hooksPath .githooks      # run both before every push

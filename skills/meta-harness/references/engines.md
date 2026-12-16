@@ -31,7 +31,7 @@ The engine and session that built a lane never verify it. Review runs read-only 
 - Smoke-test the proof command in the sandbox before you rely on it.
 - `codex exec` cannot ask questions. A scope gap ends the run with a report that asks for permission. The brief's "decide, never stop to ask" paragraph prevents that.
 - A global `AGENTS.md` in `~/.codex` can change the report language. The launcher states one (`--lang`, default English).
-- Changes stay uncommitted in the worktree. The main thread commits them after the audit, so no git directory needs to be writable.
+- Changes stay uncommitted in the worktree, so no git directory needs to be writable. The main thread commits them with `git -c core.hooksPath=/dev/null commit` and then audits, because a commit after the audit changes the tree the audit covered.
 - Stop hooks may print `hook: Stop Failed` lines in the log. They are harmless.
 - Out of credits looks like exit code 1 within seconds and an empty last-message file. The launcher marks the lane failed and quotes the log tail. Never read "the run ended" as "the work is done".
 - `--model` and `--effort` default to `$META_HARNESS_CODEX_MODEL` and `$META_HARNESS_CODEX_EFFORT`. With neither set, Codex uses its own defaults.

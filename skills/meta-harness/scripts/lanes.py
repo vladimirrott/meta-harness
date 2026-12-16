@@ -148,9 +148,9 @@ def _git_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in REPO_ENV}
 
 
-def _run_git(prefix: list, args, text: bool, check: bool, cwd=None):
+def _run_git(prefix: list, args, text: bool, check: bool, cwd=None, extra_env=None):
     try:
-        proc = subprocess.run([*prefix, *args], capture_output=True, env=_git_env(), cwd=cwd)
+        proc = subprocess.run([*prefix, *args], capture_output=True, env={**_git_env(), **(extra_env or {})}, cwd=cwd)
     except FileNotFoundError:
         raise LaneError("git is not installed or not on PATH")
     if check and proc.returncode != 0:
@@ -201,7 +201,10 @@ def lane_git(repo: Path, wt: Path, *args: str, text: bool = True):
         "git", "--git-dir", str(admin), "--work-tree", str(wt),
         "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
     ]
-    return _run_git(prefix, args, text, True, cwd=str(wt))
+    # A lane's .gitattributes can name a filter that only the user's own config defines, and git runs
+    # that filter's command on the lane's files. Read the worktree without the user and system config.
+    isolated = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return _run_git(prefix, args, text, True, cwd=str(wt), extra_env=isolated)
 
 
 # A lane controls the config of any repository it nests in its worktree. A dirty-submodule check runs
@@ -367,11 +370,9 @@ def cmd_add(args, path: Path) -> int:
     return 0
 
 
-def cmd_check(args, path: Path) -> int:
-    data = _load(path)
+def _problems(data: dict) -> list:
+    """(lane ids, message) for every overlap, protected path and shared claim among live lanes."""
     live = {k: v for k, v in data["lanes"].items() if v["state"] in LIVE}
-    if not live:
-        raise LaneError("no lanes to check: add lanes first (an empty ledger proves nothing)")
     problems = []
     ids = list(live)
     for i, a in enumerate(ids):
@@ -380,15 +381,30 @@ def cmd_check(args, path: Path) -> int:
             for g in la["own"]:
                 for prot in data["protected"]:
                     if glob_overlap(g, prot):
-                        problems.append(f"protected: lane {a} owns {g!r}, which overlaps protected {prot!r}")
+                        problems.append(((a,), f"protected: lane {a} owns {g!r}, which overlaps protected {prot!r}"))
         for b in ids[i + 1:]:
             lb = live[b]
             for ga in la["own"]:
                 for gb in lb["own"]:
                     if glob_overlap(ga, gb):
-                        problems.append(f"overlap: lane {a} ({ga}) and lane {b} ({gb}) can touch the same path")
+                        problems.append(((a, b), f"overlap: lane {a} ({ga}) and lane {b} ({gb}) can touch the same path"))
             for claim in sorted(set(la["claims"]) & set(lb["claims"])):
-                problems.append(f"claim: {claim} is claimed by lane {a} and lane {b}")
+                problems.append(((a, b), f"claim: {claim} is claimed by lane {a} and lane {b}"))
+    return problems
+
+
+def _refuse_conflicts(data: dict, lane_id: str) -> None:
+    mine = [text for lanes_, text in _problems(data) if lane_id in lanes_]
+    if mine:
+        raise LaneError("lane " + repr(lane_id) + " conflicts with another live lane; fix the ledger first:\n" + "\n".join(mine))
+
+
+def cmd_check(args, path: Path) -> int:
+    data = _load(path)
+    if not any(v["state"] in LIVE for v in data["lanes"].values()):
+        raise LaneError("no lanes to check: add lanes first (an empty ledger proves nothing)")
+    problems = [text for _, text in _problems(data)]
+    live = [v for v in data["lanes"].values() if v["state"] in LIVE]
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
@@ -411,6 +427,7 @@ def cmd_start(args, path: Path) -> int:
         lane = lane_of(data, args.lane)
         if lane["state"] != "planned" or lane["worktree"]:
             raise LaneError(f"lane {args.lane!r} was already started (state {lane['state']}, worktree {lane['worktree']})")
+        _refuse_conflicts(data, args.lane)
         repo = Path(data["repo"])
         wt = Path(data["worktree_root"]) / f"{repo.name}-{args.lane}"
         if wt.exists():
@@ -446,10 +463,22 @@ def _changes(repo: Path, wt: Path, mb: str):
     flags = ("--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", SUBMODULES, "-z")
     committed = _split_z(lane_git(repo, wt, "diff", *flags, mb, "HEAD"))
     dirty = _split_z(lane_git(repo, wt, "diff", *flags, "HEAD"))
+    # the index is what a plain `git commit` would take: a change staged and then restored on disk
+    # shows in neither the work tree diff nor the untracked list
+    staged = _split_z(lane_git(repo, wt, "diff", "--cached", *flags, "HEAD"))
     # -m: a merge commit lists what it changed against each parent, so an evil merge cannot hide a path
     per_commit = _split_z(lane_git(repo, wt, "log", "-m", "--no-renames", "--name-only", "-z", "--format=", f"{mb}..HEAD"))
     untracked = _split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))
-    return sorted(set(committed) | set(dirty) | set(per_commit)), untracked
+    return sorted(set(committed) | set(dirty) | set(staged) | set(per_commit)), untracked
+
+
+def _hidden_paths(repo: Path, wt: Path) -> list:
+    """Paths whose index flag makes git skip them: assume-unchanged (lower case) or skip-worktree (S)."""
+    out = []
+    for entry in _split_z(lane_git(repo, wt, "ls-files", "-v", "-z")):
+        if entry[:1] != "H":
+            out.append(entry[2:])
+    return sorted(out)
 
 
 def fingerprint(repo: Path, wt: Path, mb: str) -> str:
@@ -457,6 +486,9 @@ def fingerprint(repo: Path, wt: Path, mb: str) -> str:
     h.update(lane_git(repo, wt, "rev-parse", "HEAD").encode())
     h.update(b"\0")
     h.update(lane_git(repo, wt, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", SUBMODULES, mb, text=False))
+    h.update(b"\0staged\0")
+    h.update(lane_git(repo, wt, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", SUBMODULES, "HEAD", text=False))
+    h.update(b"\0hidden\0" + "\0".join(_hidden_paths(repo, wt)).encode())
     for rel in sorted(_split_z(lane_git(repo, wt, "ls-files", "--others", "--exclude-standard", "-z"))):
         h.update(b"\0" + rel.encode() + b"\0")
         full = wt / rel
@@ -493,6 +525,8 @@ def cmd_audit(args, path: Path) -> int:
     violations = []
     if not files:
         violations.append("no changes found in the lane worktree; an empty lane is not a result")
+    for hidden in _hidden_paths(repo, wt):
+        violations.append(f"index flag hides changes to {hidden}: clear assume-unchanged and skip-worktree flags")
     for f in files:
         if lane["engine"] != "main" and any(path_matches(f, g) for g in data["protected"]):
             violations.append(f"protected path touched: {f}")
@@ -540,7 +574,13 @@ def _running_count(data: dict, engine: str) -> int:
     return sum(1 for v in data["lanes"].values() if v["engine"] == engine and v["state"] == "running")
 
 
-def _transition(data: dict, lane_id: str, new: str) -> None:
+def _unapplied(repo: Path, wt: Path) -> list:
+    """Lane commits that the repository's HEAD does not hold, by patch id (`git cherry`)."""
+    head = lane_git(repo, wt, "rev-parse", "HEAD")
+    return [ln[2:12] for ln in git(repo, "cherry", "HEAD", head).splitlines() if ln.startswith("+")]
+
+
+def _transition(data: dict, lane_id: str, new: str, allow_unapplied: str = "") -> None:
     lane = lane_of(data, lane_id)
     old = lane["state"]
     if new == old:
@@ -562,14 +602,29 @@ def _transition(data: dict, lane_id: str, new: str) -> None:
         repo = Path(data["repo"])
         if fingerprint(repo, wt, _merge_base(repo, wt, data["base"])) != audit["fingerprint"]:
             raise LaneError(f"lane {lane_id!r} changed since its audit; audit it again before integrating")
+        if lane_git(repo, wt, "status", "--porcelain", "--untracked-files=all"):
+            raise LaneError(f"lane {lane_id!r} has uncommitted work: commit it in the lane, audit, and apply the commits first")
+        pending = _unapplied(repo, wt)
+        if pending and not allow_unapplied:
+            raise LaneError(
+                f"lane {lane_id!r} has commits not applied to {repo.name} HEAD ({', '.join(pending)}): "
+                "cherry-pick them first, or pass --allow-unapplied REASON"
+            )
+        if pending:
+            lane["unapplied_ok"] = allow_unapplied
     lane["state"] = new
 
 
 def cmd_set(args, path: Path) -> int:
     def apply(data):
         lane = lane_of(data, args.lane)
+        lane["evidence"] = [*lane.get("evidence", []), *args.evidence]
+        if args.state == "integrated" and not lane["evidence"]:
+            raise LaneError(
+                f"lane {args.lane!r} has no evidence: pass --evidence with the command, exit code, selected count and SHA"
+            )
         if args.state:
-            _transition(data, args.lane, args.state)
+            _transition(data, args.lane, args.state, args.allow_unapplied or "")
         if args.note is not None:
             lane["note"] = args.note
         if args.pid is not None:
@@ -649,6 +704,20 @@ def _tail(path: Path, n: int = 3, limit: int = 400) -> str:
 
 
 def cmd_run_codex(args, path: Path) -> int:
+    lane_of(_load(path), args.lane)
+    run_dir = path.parent / "runs" / args.lane
+    run_dir.mkdir(parents=True, exist_ok=True)
+    # A lane already in state running makes `running` a no-op transition, so two run-codex calls would
+    # share one worktree and one log. The run holds this lock from before it clears the log until it ends.
+    with open(run_dir / ".lock", "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise LaneError(f"a run of lane {args.lane!r} is already in progress") from None
+        return _run_codex(args, path)
+
+
+def _run_codex(args, path: Path) -> int:
     data = _load(path)
     lane = lane_of(data, args.lane)
     if lane["engine"] != "codex":
@@ -683,6 +752,7 @@ def cmd_run_codex(args, path: Path) -> int:
     last, log, rc_file = run_dir / "last.txt", run_dir / "log.txt", run_dir / "rc"
 
     def start(d):
+        _refuse_conflicts(d, args.lane)
         _transition(d, args.lane, "running")
         d["lanes"][args.lane]["run_dir"] = str(run_dir)
 
@@ -795,6 +865,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--agent")
     s.add_argument("--worktree")
     s.add_argument("--branch")
+    s.add_argument(
+        "--evidence", action="append", default=[],
+        help="one proof line for the close: the command, its exit code, the selected test count and the SHA "
+        "(repeat the flag; `integrated` needs at least one)",
+    )
+    s.add_argument(
+        "--allow-unapplied", metavar="REASON",
+        help="integrate although `git cherry` finds commits not applied to the repository HEAD "
+        "(a conflict you resolved by hand changes the patch id); the reason is recorded",
+    )
 
     s = sub.add_parser("run-codex", help="run a Codex lane in the foreground with a forced sandbox")
     s.add_argument("lane")

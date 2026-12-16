@@ -602,7 +602,7 @@ def _transition(data: dict, lane_id: str, new: str, allow_unapplied: str = "") -
         repo = Path(data["repo"])
         if fingerprint(repo, wt, _merge_base(repo, wt, data["base"])) != audit["fingerprint"]:
             raise LaneError(f"lane {lane_id!r} changed since its audit; audit it again before integrating")
-        if lane_git(repo, wt, "status", "--porcelain", "--untracked-files=all"):
+        if lane_git(repo, wt, "status", "--porcelain", "--untracked-files=all", SUBMODULES):
             raise LaneError(f"lane {lane_id!r} has uncommitted work: commit it in the lane, audit, and apply the commits first")
         pending = _unapplied(repo, wt)
         if pending and not allow_unapplied:

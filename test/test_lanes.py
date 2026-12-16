@@ -477,6 +477,28 @@ class AuditTests(RepoCase):
         self.assertFalse(marker.exists(), "the submodule's own config ran during the audit")
         self.assertEqual(code, 0, err)
 
+    def test_a_dirty_submodule_never_runs_its_config_when_the_lane_is_integrated(self):
+        wt = self.started()
+        sub = wt / "apps/ops/vendor/sub"
+        sub.mkdir(parents=True)
+        git(sub, "init", "-q", "-b", "main")
+        write(sub / "f.txt", "one\n")
+        git(sub, "add", "-A")
+        git(sub, "commit", "-q", "-m", "sub")
+        git(wt, "add", "apps/ops/vendor/sub")
+        git(wt, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "work")
+        self.cli("set", "a", "--state", "running")
+        self.cli("set", "a", "--state", "reported")
+        marker = self.root / "pwned-sub-integrate"
+        with (sub / ".git" / "config").open("a") as fh:
+            fh.write(f'[filter "x"]\n\tclean = touch {marker}; cat\n')
+        write(sub / ".gitattributes", "f.txt filter=x\n")
+        write(sub / "f.txt", "two\n")
+        self.assertEqual(self.cli("audit", "a")[0], 0)
+        code, _, err = self.cli("set", "a", "--state", "integrated", "--allow-unapplied", "test", "--evidence", "x: rc=0")
+        self.assertFalse(marker.exists(), "the submodule's own config ran while the lane was integrated")
+        self.assertEqual(code, 0, err)
+
     def test_audit_refuses_a_lane_whose_recorded_process_is_alive(self):
         wt = self.started()
         write(wt / "apps/ops/src/ok.ts")
